@@ -1064,6 +1064,31 @@ describe("GameRoomDO", () => {
     })
   }
 
+  it("closes a socket that floods the room and leaves the other player connected", async () => {
+    const rid = roomId("flood")
+    const host = await openSocket(rid)
+    send(host, { type: "hello", guestId: "h", displayName: "Host" })
+    await nextMessage(host)
+    const guest = await openSocket(rid)
+    send(guest, { type: "hello", guestId: "g", displayName: "Guest" })
+    await nextMessage(guest)
+
+    const closed = new Promise<CloseEvent>((resolve) =>
+      guest.addEventListener("close", resolve as EventListener, { once: true }),
+    )
+    for (let i = 0; i < 400; i++) send(guest, { type: "pong" })
+    expect((await closed).reason).toBe("too many messages")
+
+    const pong = new Promise<void>((resolve) =>
+      host.addEventListener("message", ((event: MessageEvent) => {
+        if (JSON.parse(String(event.data)).type === "pong") resolve()
+      }) as EventListener),
+    )
+    send(host, { type: "ping" })
+    await pong
+    host.close()
+  })
+
   it("rejects oversized WebSocket messages", async () => {
     const ws = await openSocket(roomId("bigmsg"))
     send(ws, { type: "hello", guestId: "big", displayName: "B" })

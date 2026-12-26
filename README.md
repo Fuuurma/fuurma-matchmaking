@@ -226,7 +226,8 @@ Server → client when a frame is refused or a hello fails:
 - `role-taken`: the hello named a `role` that another `guestId` holds in this open
   room. Message `That room code is already in use`; the socket is closed with 1008.
 
-Frames are limited to 64 KiB (UTF-8 bytes). A larger frame is dropped, the sender
+Each connection may send a burst of 120 messages and then 20 a second; past that
+it is closed with code 1008 (`too many messages`). Frames are limited to 64 KiB (UTF-8 bytes). A larger frame is dropped, the sender
 gets `error` code `invalid`, and the opponent receives nothing.
 
 Application messages (`move`, `rematch-request`, `rematch-accept`, `resign`, and

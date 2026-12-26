@@ -157,6 +157,10 @@ interface Slot {
 }
 
 /** 128 bits of randomness, hex-encoded — the per-slot reconnect credential. */
+/** A turn-based game sends a few messages a second at its busiest. */
+const MESSAGE_BURST = 120
+const MESSAGES_PER_SECOND = 20
+
 function generateReconnectToken(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16))
   return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("")
@@ -279,7 +283,28 @@ export class GameRoomDO extends DurableObject {
     })
   }
 
+  /** Messages each socket may still send, refilled over time. A flood keeps the
+   * room awake, so losing this on hibernation gives nothing away. */
+  private readonly allowance = new WeakMap<WebSocket, { left: number; at: number }>()
+
+  private mayTalk(ws: WebSocket): boolean {
+    const now = Date.now()
+    const last = this.allowance.get(ws) ?? { left: MESSAGE_BURST, at: now }
+    const left = Math.min(MESSAGE_BURST, last.left + ((now - last.at) / 1000) * MESSAGES_PER_SECOND)
+    this.allowance.set(ws, { left: Math.max(0, left - 1), at: now })
+    return left >= 1
+  }
+
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    // Closing, not dropping: a lost move would leave the two boards different.
+    if (!this.mayTalk(ws)) {
+      if (ws.readyState === WebSocket.OPEN) {
+        logEvent("warn", "room_flood")
+        ws.close(1008, "too many messages")
+      }
+      return
+    }
+
     // Reject oversized frames early to prevent memory abuse. String frames
     // are measured in UTF-8 bytes (MM-04): .length counts UTF-16 code units,
     // letting multibyte text exceed the documented wire-byte cap ~4x.
